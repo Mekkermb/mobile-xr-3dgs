@@ -536,12 +536,12 @@ namespace GsplatLod.XrUI
             // keeps its own Config reference — the panel's sliders are dead
             // unless that is the very same asset instance.
             if (drv && drv.Config != Config)
-                Debug.LogWarning($"[GsplatLod] panel Config ({(Config ? Config.GetInstanceID().ToString() : "none")}) " +
-                                 $"!= adopted driver Config ({(drv.Config ? drv.Config.GetInstanceID().ToString() : "none")}) " +
+                Debug.LogWarning($"[GsplatLod] panel Config ({(Config ? Config.GetHashCode().ToString() : "none")}) " +
+                                 $"!= adopted driver Config ({(drv.Config ? drv.Config.GetHashCode().ToString() : "none")}) " +
                                  "— panel edits will not reach this driver");
 
             Debug.Log($"[GsplatLod] adopted scene splat '{go.name}' path='{UsstPath}' " +
-                      $"panelCfg={(Config ? Config.GetInstanceID() : 0)} drvCfg={(drv && drv.Config ? drv.Config.GetInstanceID() : 0)}");
+                      $"panelCfg={(Config ? Config.GetHashCode() : 0)} drvCfg={(drv && drv.Config ? drv.Config.GetHashCode() : 0)}");
             return true;
         }
 

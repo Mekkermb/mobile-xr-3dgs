@@ -229,7 +229,7 @@ namespace GsplatLod.XrUI
             areaRt.offsetMax = new Vector2(-8f, -2f);
 
             var text = Label(area.transform, value, fontSize, TextAlignmentOptions.MidlineRight);
-            text.enableWordWrapping = false;
+            text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
             Stretch(Rect(text.gameObject));
 
             input.targetGraphic = go.GetComponent<Image>();

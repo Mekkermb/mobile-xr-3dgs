@@ -463,7 +463,7 @@ namespace GsplatLod
             Debug.Log($"[GsplatLod] {name}: frontier {FrontierCost:N0}  " +
                       $"visible {VisibleCount:N0}  budget {Config.BudgetSplats:N0}  required {RequiredChunkCount}  " +
                       $"pool {pool}  fallback {FallbackItems}  fps {fps:F1}  " +
-                      $"cfg[id {Config.GetInstanceID()} px {Config.LodTargetPixelSize:F2} " +
+                      $"cfg[id {Config.GetHashCode()} px {Config.LodTargetPixelSize:F2} " +
                       $"fovea {Config.FoveaInnerDegrees:F0}/{Config.FoveaOuterDegrees:F0} " +
                       $"periph {Config.PeripheryFactor:F2} oof {Config.OutOfFrustumFactor:F3}]");
         }
