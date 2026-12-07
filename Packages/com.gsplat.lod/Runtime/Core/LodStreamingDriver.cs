@@ -5,17 +5,19 @@
 // otherwise a fixed-size pool streams chunks in and out based on the LoD cut.
 
 using System.IO;
+using System.Collections;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Networking;
 
 namespace GsplatLod
 {
     public sealed class LodStreamingDriver : MonoBehaviour
     {
-        [Tooltip(".usst path; absolute, or relative to persistentDataPath")]
+        [Tooltip(".usst path; absolute, or relative to persistentDataPath / StreamingAssets")]
         public string UsstPath;
 
         public LodStreamingConfig Config;
@@ -108,23 +110,43 @@ namespace GsplatLod
         float m_nextStatsLog;
 
         /// <summary>Resolves a .usst path: absolute/existing paths pass through,
-        /// otherwise it is treated as relative to persistentDataPath.</summary>
+        /// otherwise it is looked up relative to persistentDataPath, then StreamingAssets.</summary>
         static string ResolvePath(string usstPath)
         {
             if (string.IsNullOrEmpty(usstPath))
                 return null;
             if (Path.IsPathRooted(usstPath) || File.Exists(usstPath))
                 return usstPath;
-            return Path.Combine(Application.persistentDataPath, usstPath);
+
+            // 1) The app's data folder (Quest, or files pushed with adb/MQDH)
+            string persistent = Path.Combine(Application.persistentDataPath, usstPath);
+            if (File.Exists(persistent))
+                return persistent;
+
+            // 2) StreamingAssets as a regular folder (editor and desktop)
+            string streaming = Path.Combine(Application.streamingAssetsPath, usstPath);
+            if (File.Exists(streaming))
+                return streaming;
+
+            return persistent;
         }
 
         void OnEnable()
         {
             RenderPipelineManager.beginCameraRendering += Draw;
             LoadError = null;
-            string path = ResolvePath(UsstPath);
-            if (string.IsNullOrEmpty(path))
+            if (string.IsNullOrEmpty(UsstPath))
                 return;
+            StartCoroutine(LoadRoutine());
+        }
+
+        IEnumerator LoadRoutine()
+        {
+        #if UNITY_ANDROID && !UNITY_EDITOR
+            // On Quest, StreamingAssets lives inside the APK: copy the files out on first launch.
+            yield return CopyFromApk(UsstPath);
+        #endif
+            string path = ResolvePath(UsstPath);
             try
             {
                 Initialize(path);
@@ -135,6 +157,61 @@ namespace GsplatLod
                 Debug.LogError($"[GsplatLod] driver init failed: {e}", this);
                 Shutdown();
             }
+            yield break;
+        }
+
+        // Copies <name>.usst and all <name>_NNNN.usc from StreamingAssets to persistentDataPath.
+        // Skipped if this app version has already copied them.
+        static IEnumerator CopyFromApk(string usstPath)
+        {
+            string relDir = Path.GetDirectoryName(usstPath).Replace('\\', '/');
+            string name = Path.GetFileNameWithoutExtension(usstPath);
+            string outDir = Path.Combine(Application.persistentDataPath, relDir);
+            string versionFile = Path.Combine(outDir, name + ".version");
+
+            if (File.Exists(versionFile) && File.ReadAllText(versionFile) == Application.version)
+                yield break;
+
+            Directory.CreateDirectory(outDir);
+            string source = Application.streamingAssetsPath + "/" + relDir + "/";
+
+            // .usst first, to a temp file. If it is not in the APK, leave existing (adb) files alone.
+            string usstOut = Path.Combine(outDir, name + ".usst");
+            string tmp = usstOut + ".tmp";
+            using (UnityWebRequest request = UnityWebRequest.Get(source + name + ".usst"))
+            {
+                request.downloadHandler = new DownloadHandlerFile(tmp) { removeFileOnAbort = true };
+                yield return request.SendWebRequest();
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    if (File.Exists(tmp)) File.Delete(tmp);
+                    yield break;
+                }
+            }
+            if (File.Exists(usstOut)) File.Delete(usstOut);
+            File.Move(tmp, usstOut);
+
+            // Chunks: keep going until the next number does not exist.
+            for (uint i = 0; ; i++)
+            {
+                string file = SplatFormat.ChunkFileName(name, i);
+                string outFile = Path.Combine(outDir, file);
+                bool ok;
+                using (UnityWebRequest request = UnityWebRequest.Get(source + file))
+                {
+                    request.downloadHandler = new DownloadHandlerFile(outFile) { removeFileOnAbort = true };
+                    yield return request.SendWebRequest();
+                    ok = request.result == UnityWebRequest.Result.Success;
+                }
+                if (!ok)
+                {
+                    if (File.Exists(outFile)) File.Delete(outFile);
+                    Debug.Log($"[GsplatLod] copied {name}: {i} chunks from APK");
+                    break;
+                }
+            }
+
+            File.WriteAllText(versionFile, Application.version);
         }
 
         void OnDisable()
