@@ -1,0 +1,165 @@
+// Per-frame splat precompute for stereo XR.
+//
+// The vertex shader's original path redoes the whole projection for every
+// quad corner: record decode, 3D covariance, Jacobian, 2D covariance and its
+// eigen decomposition, for 4 corners x 2 eyes = 8 times per splat. This pass
+// does that work once per splat per eye and stores the result, so the vertex
+// shader only has to fetch it and place the corner.
+//
+// Only the view-dependent *shape* (the two screen-space ellipse axes) is
+// precomputed here. The splat centre is still projected in the vertex shader
+// with Unity's own per-eye matrices, so the splats can never be out of step
+// with the rest of the frame even if the matrices given to this pass are
+// slightly off; such an error would only change the ellipse shape by a
+// fraction of a pixel.
+//
+// The math matches GsplatLod.shader's original vertex path line by line.
+
+#pragma kernel CSPrecompute
+
+#define GSPLAT_POOLS_4
+#include "Packages/com.gsplat.lod/Runtime/Shaders/GsplatLodRecord.hlsl"
+
+StructuredBuffer<uint> _OrderBuffer;            // sorted globalIndex list
+
+// Per sorted splat: model-space position bits (xyz) and packed rgb8 (w).
+RWStructuredBuffer<uint4> _SplatPreOut;
+// Per sorted splat: half alpha (low 16) | half clip (high 16). clip 0 = culled.
+RWStructuredBuffer<uint> _SplatPreAlphaOut;
+// Per eye and sorted splat, at [eye * _EyeStride + i]: ellipse axes v1, v2 in
+// pixels as half2 each. Both zero = culled for that eye.
+RWStructuredBuffer<uint2> _SplatEyeOut;
+
+uint _SplatCount;
+uint _EyeCount;
+uint _EyeStride;
+float4x4 _MATRIX_M;
+float4x4 _EyeView0;
+float4x4 _EyeView1;
+float4 _EyeFocal;       // x: left eye focal (px) = width * P[0][0], y: right eye
+float4 _EyeScreen;      // xy: eye texture size (px)
+float _KernelAlphaCutoff;
+float _MinPixelRadius;
+
+float3x3 QuatToMat3(float4 R) // R layout: (w, x, y, z)
+{
+    float4 R2 = R + R;
+    float X = R2.x * R.w;
+    float4 Y = R2.y * R;
+    float4 Z = R2.z * R;
+    float W = R2.w * R.w;
+    return float3x3(
+        1.0 - Z.z - W, Y.z + X, Y.w - Z.x,
+        Y.z - X, 1.0 - Y.y - W, Z.w + Y.x,
+        Y.w + Z.x, Z.w - Y.x, 1.0 - Y.y - Z.z);
+}
+
+void CalcCovariance(float4 quatWxyz, float3 scale, out float3 covA, out float3 covB)
+{
+    float3x3 rot = QuatToMat3(quatWxyz);
+    float3x3 M = transpose(float3x3(
+        scale.x * rot[0],
+        scale.y * rot[1],
+        scale.z * rot[2]));
+    covA = float3(dot(M[0], M[0]), dot(M[0], M[1]), dot(M[0], M[2]));
+    covB = float3(dot(M[1], M[1]), dot(M[1], M[2]), dot(M[2], M[2]));
+}
+
+uint PackHalf2(float2 v)
+{
+    return f32tof16(v.x) | (f32tof16(v.y) << 16);
+}
+
+[numthreads(64, 1, 1)]
+void CSPrecompute(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _SplatCount)
+        return;
+
+    uint poolIndex;
+    if (!TrySplatPoolIndex(_OrderBuffer[i], /*out*/ poolIndex))
+    {
+        // chunk evicted between sort and draw
+        _SplatPreAlphaOut[i] = 0u;
+        return;
+    }
+    SplatRecord rec = LoadSplat(poolIndex);
+
+    float4 color = DecodeColor(rec);
+    // For a representative the LoD opacity is the alpha. The vertex shader
+    // recovers the render extent as LodStdDev(alpha): for a leaf alpha <= 1
+    // gives the same sqrt(8) as LodStdDev(0).
+    float lodOpacity = DecodeLodOpacity(rec);
+    if (lodOpacity > 0.0)
+        color.a = lodOpacity;
+    float stdDev = LodStdDev(lodOpacity);
+
+    float cutoff = max(_KernelAlphaCutoff, 1.0 / 255.0);
+    float clip = color.a > cutoff ? LodClip(color.a, stdDev, cutoff) : 0.0;
+
+    _SplatPreOut[i] = uint4(asuint(rec.position), rec.rgba & 0x00FFFFFFu);
+    _SplatPreAlphaOut[i] = PackHalf2(float2(color.a, max(clip, 0.0)));
+    if (clip <= 0.0)
+        return;
+
+    // covariance in model space, shared by both eyes
+    float4 q = DecodeRotation(rec);           // (x, y, z, w)
+    float3 scale = DecodeScale(rec);
+    float3 covA, covB;
+    CalcCovariance(float4(q.w, q.x, q.y, q.z), scale, covA, covB);
+    float3x3 Vrk = float3x3(
+        covA.x, covA.y, covA.z,
+        covA.y, covB.x, covB.y,
+        covA.z, covB.y, covB.z);
+
+    float vmin = min(1024.0, min(_EyeScreen.x, _EyeScreen.y));
+    float minDiameter = 2.0 * _MinPixelRadius;
+
+    for (uint eye = 0u; eye < _EyeCount; eye++)
+    {
+        float4x4 eyeView = _EyeView0;
+        float focal = _EyeFocal.x;
+        if (eye != 0u)
+        {
+            eyeView = _EyeView1;
+            focal = _EyeFocal.y;
+        }
+        float4x4 modelView = mul(eyeView, _MATRIX_M);
+        float3 view = mul(modelView, float4(rec.position, 1.0)).xyz;
+        uint2 packed = uint2(0u, 0u);
+
+        if (view.z < 0.0)
+        {
+            float J1 = focal / view.z;
+            float2 J2 = -J1 / view.z * view.xy;
+            float3x3 J = float3x3(
+                J1, 0.0, J2.x,
+                0.0, J1, J2.y,
+                0.0, 0.0, 0.0);
+            float3x3 T = mul(J, (float3x3)modelView);
+            float3x3 cov = mul(mul(T, Vrk), transpose(T));
+
+            float diagonal1 = cov[0][0] + 0.3;
+            float offDiagonal = cov[0][1];
+            float diagonal2 = cov[1][1] + 0.3;
+            float mid = 0.5 * (diagonal1 + diagonal2);
+            float radius = length(float2((diagonal1 - diagonal2) / 2.0, offDiagonal));
+            float lambda1 = mid + radius;
+            float lambda2 = max(mid - radius, 0.1);
+
+            float l1 = min(stdDev * sqrt(lambda1), 2.0 * vmin);
+            float l2 = min(stdDev * sqrt(lambda2), 2.0 * vmin);
+
+            if (l1 >= minDiameter || l2 >= minDiameter)
+            {
+                float2 diagonalVector = normalize(float2(offDiagonal, lambda1 - diagonal1));
+                float2 v1 = l1 * diagonalVector;
+                float2 v2 = l2 * float2(diagonalVector.y, -diagonalVector.x);
+                packed = uint2(PackHalf2(v1), PackHalf2(v2));
+            }
+        }
+
+        _SplatEyeOut[eye * _EyeStride + i] = packed;
+    }
+}

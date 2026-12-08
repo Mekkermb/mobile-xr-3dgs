@@ -90,6 +90,9 @@ namespace GsplatLod
         [Range(0.5f, 4f)]
         public float MinPixelRadius = 1.0f;
 
+        [Tooltip("Stereo XR: project each splat once per eye in a compute pass instead of in every quad corner of the vertex shader (cuts vertex work). Same image; falls back to the normal path off XR or without compute. Applies immediately")]
+        public bool PrecomputeSplats = false;
+
         [Header("Sorting")]
         [Tooltip("Re-sort when the camera moved this far (m)")]
         public float SortMoveThresholdMeters = 0.05f;

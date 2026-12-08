@@ -22,6 +22,8 @@ namespace GsplatLod
 
         public LodStreamingConfig Config;
         public Shader SplatShader;
+        [Tooltip("Optional. Left empty, GsplatLodPrecompute is loaded from the package's Resources.")]
+        public ComputeShader PrecomputeShader;
         public bool GammaToLinear = true;
 
         // --- stats for the debug HUD (§7.9) ---
@@ -274,7 +276,10 @@ namespace GsplatLod
 
             if (!SplatShader)
                 SplatShader = Shader.Find("GsplatLod/Splat");
-            m_renderer = new GsplatLodRenderer(SplatShader);
+            if (!PrecomputeShader)
+                PrecomputeShader = Resources.Load<ComputeShader>("GsplatLodPrecompute");
+            m_renderer = new GsplatLodRenderer(SplatShader, PrecomputeShader);
+            Debug.Log($"[GsplatLod] splat precompute {(m_renderer.PrecomputeAvailable ? "available" : "unavailable")}", this);
 
             // With the whole scene resident nothing may ever be evicted; the
             // per-slice needed-set bookkeeping is then pure overhead.
@@ -515,11 +520,12 @@ namespace GsplatLod
 
             m_renderer.KernelAlphaCutoff = Config.KernelAlphaCutoff;
             m_renderer.MinPixelRadius = Config.MinPixelRadius;
+            m_renderer.Precompute = Config.PrecomputeSplats;
             var worldBounds = TransformBounds(LocalBounds, transform.localToWorldMatrix);
             m_renderer.Render(m_pool.SplatBuffers, m_pool.BufferCount, m_pool.BufferSplatCapacity,
                 m_pool.ChunkSlotTable, m_orderBuffers[m_activeOrder],
                 VisibleCount, transform.localToWorldMatrix, worldBounds, gameObject.layer, GammaToLinear,
-                cam);
+                cam, ctx);
         }
 
         void LogStatsIfDue()

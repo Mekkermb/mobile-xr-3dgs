@@ -485,6 +485,9 @@ namespace GsplatLod.XrUI
             yield return new Param { Label = "MinPixelRadius", Min = 0.5f, Max = 4f, Whole = false,
                 Get = () => c.MinPixelRadius, Set = v => c.MinPixelRadius = v,
                 Help = "画面上でこの半径(px)未満のスプラットは描画を省く。大きいほど軽いが細部が消える。1.0=従来の2px直径相当、Questは1.5〜2.0が目安", Advanced = true };
+            yield return new Param { Label = "PrecomputeSplats", Min = 0f, Max = 1f, Whole = true,
+                Get = () => c.PrecomputeSplats ? 1f : 0f, Set = v => c.PrecomputeSplats = v >= 0.5f,
+                Help = "1 = stereo XR projects each splat once per eye in a compute pass instead of in every quad corner (less vertex work, same image). 0 = original path. Applies immediately", Advanced = true };
             yield return new Param { Label = "DistanceFalloffPow", Min = 0.5f, Max = 1.5f, Whole = false,
                 Get = () => c.DistanceFalloffPower, Set = v => c.DistanceFalloffPower = v,
                 Help = "距離による精細度の落とし方。1.0=画面上の大きさどおり。大きくすると遠方を粗くして近景に予算を回す。屋外など予算が足りない場面では上げると中距離が読みやすくなる" };

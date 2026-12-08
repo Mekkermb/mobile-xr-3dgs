@@ -32,6 +32,15 @@ Shader "GsplatLod/Splat"
             // Declares only the splat pool buffers the pool actually uses;
             // see GsplatLodRecord.hlsl for why GLES needs this.
             #pragma multi_compile GSPLAT_POOLS_1 GSPLAT_POOLS_2 GSPLAT_POOLS_4
+            // Stereo XR: the projection is done once per splat per eye by
+            // GsplatLodPrecompute.compute, and the vertex shader only reads
+            // the result. That variant reads its own three buffers instead of
+            // the pools, slot table and order buffer.
+            #pragma multi_compile_local _ GSPLAT_PRECOMPUTED
+
+            #if defined(GSPLAT_PRECOMPUTED)
+            #define GSPLAT_RECORD_NO_BUFFERS
+            #endif
 
             #include "UnityCG.cginc"
             #include "GsplatLodRecord.hlsl"
@@ -42,7 +51,16 @@ Shader "GsplatLod/Splat"
             float _KernelAlphaCutoff;   // min contributing alpha; larger = smaller quads (fill-rate)
             float _MinPixelRadius;      // min on-screen splat radius (px); smaller splats culled (fill-rate)
             float4x4 _MATRIX_M;
+            #if defined(GSPLAT_PRECOMPUTED)
+            // Written by GsplatLodPrecompute.compute, indexed by sorted order.
+            StructuredBuffer<uint4> _SplatPre;      // xyz: model position bits, w: rgb8
+            StructuredBuffer<uint> _SplatPreAlpha;  // half alpha | half clip << 16
+            StructuredBuffer<uint2> _SplatEye;      // [eye * _EyeStride + i]: half2 v1, half2 v2 (px)
+            uint _EyeStride;
+            float4 _EyeFocal;                       // focal (px) the compute pass used, per eye
+            #else
             StructuredBuffer<uint> _OrderBuffer;   // sorted globalIndex list
+            #endif
 
             static const float4 discardVec = float4(0.0, 0.0, 2.0, 1.0);
 
@@ -106,6 +124,59 @@ Shader "GsplatLod/Splat"
                 if (order >= (uint)_SplatCount)
                     return o;
 
+                #if defined(GSPLAT_PRECOMPUTED)
+                {
+                    uint packedAlpha = _SplatPreAlpha[order];
+                    float preClip = f16tof32(packedAlpha >> 16);
+                    if (preClip <= 0.0)
+                        return o;
+
+                    #if defined(UNITY_STEREO_INSTANCING_ENABLED) || defined(UNITY_STEREO_MULTIVIEW_ENABLED)
+                    uint eye = unity_StereoEyeIndex;
+                    #else
+                    uint eye = 0u;
+                    #endif
+                    uint2 axes = _SplatEye[eye * _EyeStride + order];
+                    if (axes.x == 0u && axes.y == 0u)
+                        return o;
+
+                    uint4 pre = _SplatPre[order];
+                    float4 preCenterView = mul(mul(UNITY_MATRIX_V, _MATRIX_M), float4(asfloat(pre.xyz), 1.0));
+                    if (preCenterView.z > 0.0)
+                        return o;
+                    float4 preCenterProj = mul(UNITY_MATRIX_P, preCenterView);
+                    preCenterProj.z = clamp(preCenterProj.z, -abs(preCenterProj.w), abs(preCenterProj.w));
+
+                    // The axes are in pixels of the eye texture the compute
+                    // pass assumed; rescale in case the actual target differs
+                    // (render scale, dynamic resolution).
+                    float eyeFocal = eye == 0u ? _EyeFocal.x : _EyeFocal.y;
+                    float axisScale = eyeFocal > 0.0 ? (_ScreenParams.x * UNITY_MATRIX_P[0][0]) / eyeFocal : 1.0;
+                    float2 pv1 = float2(f16tof32(axes.x), f16tof32(axes.x >> 16)) * axisScale;
+                    float2 pv2 = float2(f16tof32(axes.y), f16tof32(axes.y >> 16)) * axisScale;
+
+                    float2 pc = preCenterProj.ww / _ScreenParams.xy;
+                    float pMaxL = max(length(pv1), length(pv2));
+                    if (any(abs(preCenterProj.xy) - float2(pMaxL, pMaxL) * pc > preCenterProj.ww))
+                        return o;
+
+                    float2 preCorner = float2(v.vertex.x, v.vertex.y);
+                    float2 preOffset = (preCorner.x * pv1 + preCorner.y * pv2) * pc * preClip;
+                    float preAlpha = f16tof32(packedAlpha);
+
+                    o.vertex = preCenterProj + float4(preOffset.x, _ProjectionParams.x * preOffset.y, 0, 0);
+                    o.color = float4(
+                        (pre.w & 0xFFu) / 255.0,
+                        ((pre.w >> 8) & 0xFFu) / 255.0,
+                        ((pre.w >> 16) & 0xFFu) / 255.0,
+                        preAlpha);
+                    o.uv = preCorner * preClip;
+                    // Same as LodStdDev(lodOpacity): a leaf has alpha <= 1,
+                    // a representative's alpha is its LoD opacity.
+                    o.stdDev = LodStdDev(preAlpha);
+                    return o;
+                }
+                #else
                 uint poolIndex;
                 if (!TrySplatPoolIndex(_OrderBuffer[order], /*out*/ poolIndex))
                     return o;
@@ -190,6 +261,7 @@ Shader "GsplatLod/Splat"
                 o.uv = cornerUV * clip;
                 o.stdDev = stdDev;
                 return o;
+                #endif
             }
 
             float4 frag(v2f i) : SV_Target

@@ -23,6 +23,11 @@ struct SplatRecord      // 32 bytes
 // indexed: declaring all four plus the slot table and the order buffer is
 // six blocks and fails to link on Adreno with
 // "BufferBlock location or component exceeds max allowed".
+//
+// Define GSPLAT_RECORD_NO_BUFFERS to get only the decode helpers, without the
+// pool buffers and the addressing that reads them (the precomputed splat path
+// reads its own buffers and must stay under that block cap too).
+#if !defined(GSPLAT_RECORD_NO_BUFFERS)
 StructuredBuffer<SplatRecord> _SplatPool0;
 #if !defined(GSPLAT_POOLS_1)
 StructuredBuffer<SplatRecord> _SplatPool1;
@@ -61,6 +66,7 @@ SplatRecord LoadSplat(uint poolIndex)
     #endif
 #endif
 }
+#endif // !GSPLAT_RECORD_NO_BUFFERS
 
 float DecodeUnorm16(uint u)
 {
