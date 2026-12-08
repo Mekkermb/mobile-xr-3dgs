@@ -63,6 +63,9 @@ namespace GsplatLod
         public int MaxChunks;
         public float NearClip;
         public float OutOfFrustumFactor;
+        /// <summary>sin of the angular margin added to the four side planes
+        /// before a node counts as outside the frustum. 0 = exact frustum.</summary>
+        public float SinFrustumMargin;
     }
 
     [BurstCompile]
@@ -263,11 +266,16 @@ namespace GsplatLod
             float pe = node.FeatureSize / dist;
 
             // sphere vs frustum: fully outside any plane → damped, never culled (spec §5.2)
+            // The side planes (0-3) pass through the eye, so a point at distance r
+            // that is angle a outside one lies r*sin(a) behind it: widening by
+            // centerDist * SinFrustumMargin rotates each side plane outward by the margin.
+            float sideMargin = centerDist * Input.SinFrustumMargin;
             for (int p = 0; p < 6; p++)
             {
                 float4 plane = Input.FrustumPlanes[p];
                 float d = math.dot(plane.xyz, node.Center) + plane.w;
-                if (d < -node.Radius)
+                float margin = p < 4 ? sideMargin : 0f;
+                if (d < -node.Radius - margin)
                     return pe * Input.OutOfFrustumFactor;
             }
 

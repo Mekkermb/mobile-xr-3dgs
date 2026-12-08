@@ -491,6 +491,9 @@ namespace GsplatLod.XrUI
             yield return new Param { Label = "OutOfFrustum", Min = 0.005f, Max = 1f, Whole = false,
                 Get = () => c.OutOfFrustumFactor, Set = v => c.OutOfFrustumFactor = v,
                 Help = "視界の外に出たノードの優先度の倍率。既定0.1=1/10に減衰させるため視界外は粗いまま保持され、首を振ると振り向いた先が段階的に精細化して見える。1.0にすると視界外も同じ精度で先読みするのでポップは消えるが、見えていない物に予算を使うぶん見えている側が粗くなる。即反映" };
+            yield return new Param { Label = "FrustumMargin(deg)", Min = 0f, Max = 45f, Whole = false,
+                Get = () => c.FrustumMarginDegrees, Set = v => c.FrustumMarginDegrees = v,
+                Help = "Widens the view frustum by this angle before OutOfFrustum applies, so the coarse LoD edge sits outside the visible field and is refined before a head turn reaches it. 0 = off. Applies immediately" };
             yield return new Param { Label = "FoveaInner(deg)", Min = 0f, Max = 90f, Whole = false,
                 Get = () => c.FoveaInnerDegrees, Set = v => c.FoveaInnerDegrees = v,
                 Help = "視界中心からこの角度(度)以内はフル精細を優先。中心視野の広さ" };

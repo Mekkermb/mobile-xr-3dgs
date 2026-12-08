@@ -23,6 +23,10 @@ namespace GsplatLod
         [Tooltip("projectedError multiplier for nodes fully outside the frustum (no hard culling)")]
         public float OutOfFrustumFactor = 0.1f;
 
+        [Tooltip("Widens the frustum's left/right/top/bottom planes by this angle (degrees) before OutOfFrustumFactor applies, so the coarse LoD boundary sits outside the visible field and is refined before a head turn brings it into view. Costs budget on content just outside the view. 0 = off")]
+        [Range(0f, 45f)]
+        public float FrustumMarginDegrees = 0f;
+
         [Header("Foveation (視界中心の優先)")]
         [Tooltip("Full detail priority within this angle from the view center (degrees)")]
         public float FoveaInnerDegrees = 25f;

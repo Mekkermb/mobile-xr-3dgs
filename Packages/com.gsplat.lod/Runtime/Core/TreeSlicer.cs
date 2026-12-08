@@ -124,6 +124,8 @@ namespace GsplatLod
                     PeripheryFactor = m_config.PeripheryFactor,
                     NearClip = nearClip,
                     OutOfFrustumFactor = m_config.OutOfFrustumFactor,
+                    SinFrustumMargin = math.sin(math.radians(
+                        math.clamp(m_config.FrustumMarginDegrees, 0f, 89f))),
                 },
                 RootNodeIndex = m_scene.Header.RootNodeIndex,
                 DrawItems = m_drawItems,
